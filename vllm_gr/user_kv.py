@@ -47,7 +47,7 @@ class UserKVPrefillPlan:
 def normalize_user_kv_hot_users(
     value: object, *, name: str = "hot_users"
 ) -> tuple[str, ...] | None:
-    """Validate an optional allowlist of UIDs that may retain history."""
+    """Validate an optional list of UIDs used to prioritize HBM residency."""
     if value is None:
         return None
     if isinstance(value, str) or not isinstance(value, (list, tuple)):

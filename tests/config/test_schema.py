@@ -162,7 +162,7 @@ def test_repeat_prefill_shapes_require_enabled_user_kv() -> None:
         validation.validate_user_kv({"repeat_prefill_shapes": [[256, 128]]})
 
 
-def test_user_kv_hot_allowlist_validates_and_round_trips_through_public_config() -> None:
+def test_user_kv_hot_users_validate_and_round_trip_through_public_config() -> None:
     config = gr_config_from_mapping(
         {
             "gr": {

@@ -51,7 +51,7 @@ def absolute_config_path(value: str, name: str) -> str:
 
 @dataclass(frozen=True, slots=True)
 class UserKVConfig:
-    """Capacity, trusted namespace, repeated Prefill shapes, and hot-user allowlist."""
+    """Capacity, trusted namespace, repeated Prefill shapes, and optional hot-user HBM priority."""
 
     enabled: bool = False
     namespace: str | None = None
