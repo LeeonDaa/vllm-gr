@@ -471,6 +471,30 @@ Check `user_kv_repeat_shapes` and the `repeat` counter within `replays`.
 The latter counts a subset of TND replays. Qualify the target checkpoint,
 hardware and input distribution against full Prefill before enabling it.
 
+Set `gr.user_kv.hot_users` to a list to make residency an allowlist. The default
+`null` keeps every managed request eligible. With a list, including an empty one,
+only listed UIDs may retain history. Other requests still validate their
+`UserKVRef` and follow the existing user-KV admission rules, but execute cold
+and retain nothing. This changes residency, not cache identity: matched history
+still requires the same namespace, cache salt, UID, version, length, and digest.
+
+```yaml
+gr:
+  user_kv:
+    enabled: true
+    namespace: gr-prod
+    max_users: 16
+    max_blocks: 8192
+    hot_users: ["user-a", "user-b"]
+```
+
+Change the live allowlist with `GRLLM.set_user_kv_hot_users(uids)`; pass `None`
+to make every managed user eligible again. Removing a UID stops future reuse and
+reclaims its idle history immediately. Allowlisted users are still bounded by
+`max_users` and `max_blocks`, and idle histories remain evictable under native
+allocator pressure. The policy does not prefetch histories that are not already
+resident.
+
 ## Constraint table
 
 Use `gr.constraint_mode: none` for unconstrained generation. For catalog
