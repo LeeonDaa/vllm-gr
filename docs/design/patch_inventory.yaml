@@ -83,6 +83,7 @@ patches:
     Finalization publishes the selected platform's Beam limits. Remote admission reads that snapshot;
     local admission before publication asks the selected platform and never infers capabilities from device names.
     For opt-in User KV, this hook also validates platform, graph mode, and rank count before Worker startup.
+    Its returned additional_config uses a compile-factor view that omits the runtime-only User KV hot-user list.
   validator_or_test:
   - vllm_gr.engine.arg_utils.validate_engine_args_patch
   - tests/engine/test_native_engine_args_example.py
@@ -90,6 +91,7 @@ patches:
   - tests/engine/test_gr_config.py::test_canonical_inputs_produce_identical_worker_configuration
   - tests/platforms/test_admission_platform_policy.py
   - tests/v1/engine/test_user_kv_init.py::test_user_kv_driver_rejects_static_config
+  - tests/config/test_public_config.py::test_hot_users_do_not_affect_compile_cache_factors
   process_roles:
   - main
   - api_server
@@ -304,6 +306,7 @@ patches:
   validator_or_test:
   - vllm_gr.engine.startup.validate_startup_arg_redaction
   - tests/engine/test_gr_config.py::test_hot_user_ids_are_redacted_from_startup_log
+  - tests/config/test_public_config.py::test_startup_log_redacts_hot_user_ids
   process_roles:
   - main
   - api_server

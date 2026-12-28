@@ -125,6 +125,8 @@ platform. Device names do not select capabilities or default to CUDA.
 
 For opt-in User KV, EngineArgs validates platform support, graph mode, and
 rank count before starting Workers.
+The returned `additional_config` uses a compile-factor view that omits the
+runtime-only User KV hot-user list.
 
 Risk: `high`; process roles: `main`, `api_server`
 

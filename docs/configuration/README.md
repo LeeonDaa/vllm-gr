@@ -521,6 +521,8 @@ An automatically retained hit falls back to full Prefill when its suffix capture
 is unavailable and the full capture is valid. Explicitly populated histories
 still require their exact capture. Automatic retention never replaces an
 existing resident version; only `populate` publishes a replacement version.
+Automatic retention is skipped unless at least one captured Prefill shape can
+reuse a page of the history.
 
 ## Constraint table
 

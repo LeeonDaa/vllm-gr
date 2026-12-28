@@ -184,7 +184,7 @@ def prepare_engine_settings(
 
 def _redact_gr_hot_users(args: dict[str, Any]) -> dict[str, Any]:
     """Hide configured hot-user IDs from vLLM's non-default argument log."""
-    from vllm_gr.config.parser import GR_CONFIG_KEY
+    from vllm_gr.config.parser import GR_CONFIG_KEY, redact_gr_config_hot_users
 
     additional = args.get("additional_config")
     if not isinstance(additional, Mapping):
@@ -192,22 +192,13 @@ def _redact_gr_hot_users(args: dict[str, Any]) -> dict[str, Any]:
     gr_mapping = additional.get(GR_CONFIG_KEY)
     if not isinstance(gr_mapping, Mapping):
         return args
-    gr = gr_mapping.get("gr")
-    if not isinstance(gr, Mapping):
+    redacted_gr_mapping = redact_gr_config_hot_users(gr_mapping)
+    if redacted_gr_mapping is gr_mapping:
         return args
-    user_kv = gr.get("user_kv")
-    if not isinstance(user_kv, Mapping) or user_kv.get("hot_users") is None:
-        return args
-
-    redacted_additional = dict(additional)
-    redacted_gr_mapping = dict(gr_mapping)
-    redacted_gr = dict(gr)
-    redacted_user_kv = dict(user_kv)
-    redacted_user_kv["hot_users"] = "***"
-    redacted_gr["user_kv"] = redacted_user_kv
-    redacted_gr_mapping["gr"] = redacted_gr
-    redacted_additional[GR_CONFIG_KEY] = redacted_gr_mapping
-    return {**args, "additional_config": redacted_additional}
+    return {
+        **args,
+        "additional_config": {**additional, GR_CONFIG_KEY: redacted_gr_mapping},
+    }
 
 
 def install_startup_arg_redaction() -> None:

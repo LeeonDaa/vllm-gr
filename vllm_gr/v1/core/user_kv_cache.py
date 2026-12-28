@@ -34,6 +34,10 @@ class UserKVGraphPolicy(Protocol):
 
     def validate_prefill(self, query_tokens: int, kv_tokens: int) -> None: ...
 
+    def supports_reuse(
+        self, history_length: int, block_size: int, max_model_len: int | None = None
+    ) -> bool: ...
+
 
 @dataclass(frozen=True, slots=True)
 class _History:
@@ -80,6 +84,7 @@ class UserKVCache:
         # Earlier providers expose only width and Prefill validation. Absence
         # of repeat qualification always means a full populate.
         self._supports_repeat = getattr(graph_policy, "supports_repeat_prefill", None)
+        self.max_model_len: int | None = getattr(manager, "max_model_len", None)
         initial_hot_users = None if config.hot_users is None else frozenset(config.hot_users)
         self._applied_hot_users = initial_hot_users
         self._requested_hot_users = initial_hot_users
@@ -124,7 +129,13 @@ class UserKVCache:
         ):
             return False
         pages = state.ref.history_length // self.block_size
-        return bool(0 < pages <= self.max_blocks)
+        if not 0 < pages <= self.max_blocks:
+            return False
+        return bool(
+            self.graph_policy.supports_reuse(
+                state.ref.history_length, self.block_size, self.max_model_len
+            )
+        )
 
     @staticmethod
     def _required_policy_users(value: object, name: str) -> frozenset[str]:
@@ -164,6 +175,8 @@ class UserKVCache:
 
     def apply_residency_policy(self) -> None:
         """Apply a queued priority change at a scheduler-safe point."""
+        if not self.has_pending_policy:
+            return
         self._applied_hot_users = self._requested_hot_users
         self._cold_keys.clear()
         self._hot_keys.clear()
@@ -336,15 +349,16 @@ class UserKVCache:
         if previous is not None:
             blocks -= len(previous.blocks)
         victims = []
-        for evict_hot in (False, True):
+        for bucket in (self._cold_keys, self._hot_keys):
             if users <= self.max_users and blocks <= self.max_blocks:
                 break
-            for key, history in self._entries.items():
+            for key in bucket:
                 if users <= self.max_users and blocks <= self.max_blocks:
                     break
-                if key == state.key or not self._idle(history):
+                if key == state.key:
                     continue
-                if self.is_hot_user(key[2]) != evict_hot:
+                history = self._entries.get(key)
+                if history is None or not self._idle(history):
                     continue
                 victims.append(key)
                 users -= 1
