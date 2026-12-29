@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+from collections import UserList
+from collections.abc import Callable
 from types import MethodType, SimpleNamespace
 from typing import Any, cast
 from unittest.mock import Mock
@@ -141,3 +143,41 @@ def test_grllm_routes_hot_user_updates_through_both_engine_clients() -> None:
     llm = _grllm_with_engine_client(client)
     with pytest.raises(ValueError, match="gr.user_kv.enabled"):
         GRLLM.set_user_kv_hot_users(cast(Any, llm), ["a"])
+
+
+@pytest.mark.parametrize(
+    "factory",
+    [list, tuple, UserList],
+    ids=["list", "tuple", "userlist"],
+)  # type: ignore[misc]
+def test_grllm_hot_user_methods_accept_sequences(
+    factory: Callable[[list[str]], Any],
+) -> None:
+    client = Mock()
+    client.call_utility.return_value = {"ok": True}
+    llm = _grllm_with_engine_client(client)
+
+    GRLLM.set_user_kv_hot_users(cast(Any, llm), factory(["a", "b"]))
+    client.call_utility.assert_called_once_with("set_user_kv_hot_users", ["a", "b"])
+    client.reset_mock()
+
+    GRLLM.promote_user_kv_hot_users(cast(Any, llm), factory(["c"]))
+    client.call_utility.assert_called_once_with("update_user_kv_hot_users", ["c"], [])
+    client.reset_mock()
+
+    GRLLM.demote_user_kv_hot_users(cast(Any, llm), factory(["a"]))
+    client.call_utility.assert_called_once_with("update_user_kv_hot_users", [], ["a"])
+
+
+def test_grllm_hot_user_methods_still_reject_strings() -> None:
+    client = Mock()
+    llm = _grllm_with_engine_client(client)
+    calls: tuple[Callable[[], None], ...] = (
+        lambda: GRLLM.set_user_kv_hot_users(cast(Any, llm), "a"),
+        lambda: GRLLM.promote_user_kv_hot_users(cast(Any, llm), "a"),
+        lambda: GRLLM.demote_user_kv_hot_users(cast(Any, llm), "a"),
+    )
+    for call in calls:
+        with pytest.raises(ValueError, match="nonempty user IDs"):
+            call()
+    client.call_utility.assert_not_called()

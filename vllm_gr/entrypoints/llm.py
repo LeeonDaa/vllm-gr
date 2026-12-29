@@ -32,6 +32,21 @@ if TYPE_CHECKING:
 logger = init_logger("vllm_gr.entrypoints.gr")
 
 
+def _normalize_user_kv_hot_user_sequence(
+    value: Sequence[str] | None, *, name: str = "hot_users"
+) -> tuple[str, ...] | None:
+    """Accept any non-string sequence at the public Python boundary."""
+    from vllm_gr.user_kv import normalize_user_kv_hot_users
+
+    if (
+        value is not None
+        and isinstance(value, Sequence)
+        and not isinstance(value, (str, bytes, bytearray))
+    ):
+        value = list(value)
+    return normalize_user_kv_hot_users(value, name=name)
+
+
 def _install_renderer_eos_token_id_cache() -> None:
     """Cache ``Renderer.get_eos_token_id`` on the tokenizer object.
 
@@ -242,26 +257,20 @@ class GRLLM(LLM):
         ``None`` disables hot priority; a list, including an empty one, enables it.
         The engine must have been started with ``gr.user_kv.enabled=True``.
         """
-        from vllm_gr.user_kv import normalize_user_kv_hot_users
-
-        users = normalize_user_kv_hot_users(hot_users)
+        users = _normalize_user_kv_hot_user_sequence(hot_users)
         payload = None if users is None else list(users)
         self._call_user_kv_utility("set_user_kv_hot_users", payload)
 
     def promote_user_kv_hot_users(self, uids: Sequence[str]) -> None:
         """Queue hot-user priority for existing or future residents."""
-        from vllm_gr.user_kv import normalize_user_kv_hot_users
-
-        users = normalize_user_kv_hot_users(uids, name="uids")
+        users = _normalize_user_kv_hot_user_sequence(uids, name="uids")
         if users is None:
             raise ValueError("uids must be a list of nonempty user IDs")
         self._call_user_kv_utility("update_user_kv_hot_users", list(users), [])
 
     def demote_user_kv_hot_users(self, uids: Sequence[str]) -> None:
         """Queue removal of hot-user priority for the requested hot list."""
-        from vllm_gr.user_kv import normalize_user_kv_hot_users
-
-        users = normalize_user_kv_hot_users(uids, name="uids")
+        users = _normalize_user_kv_hot_user_sequence(uids, name="uids")
         if users is None:
             raise ValueError("uids must be a list of nonempty user IDs")
         self._call_user_kv_utility("update_user_kv_hot_users", [], list(users))
