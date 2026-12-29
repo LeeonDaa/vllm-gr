@@ -1015,6 +1015,43 @@ def test_hot_user_ids_are_redacted_from_startup_log(
     assert "hot_users" in "\n".join(captured)
 
 
+def test_grpc_log_filter_redacts_both_hot_user_copies() -> None:
+    import argparse
+    import io
+    import logging
+
+    from vllm_gr.engine.startup import install_grpc_startup_log_redaction
+
+    sentinel = "vllm-gr-hot-user-grpc-sentinel"
+    args = argparse.Namespace(
+        model="test",
+        gr=[{"user_kv": {"hot_users": [sentinel]}}],
+        additional_config={GR_CONFIG_KEY: {"gr": {"user_kv": {"hot_users": [sentinel]}}}},
+    )
+    stream = io.StringIO()
+    logger = logging.getLogger("vllm_gr.test.grpc_startup_log")
+    previous_level = logger.level
+    previous_propagate = logger.propagate
+    handler = logging.StreamHandler(stream)
+    logger.setLevel(logging.INFO)
+    logger.propagate = False
+    logger.addHandler(handler)
+    log_filter = install_grpc_startup_log_redaction(logger)
+    try:
+        logger.info("vLLM gRPC server args: %s", args)
+    finally:
+        logger.removeFilter(log_filter)
+        logger.removeHandler(handler)
+        logger.setLevel(previous_level)
+        logger.propagate = previous_propagate
+
+    logged = stream.getvalue()
+    assert sentinel not in logged
+    assert logged.count("***") == 2
+    assert args.gr[0]["user_kv"]["hot_users"] == [sentinel]
+    assert args.additional_config[GR_CONFIG_KEY]["gr"]["user_kv"]["hot_users"] == [sentinel]
+
+
 @pytest.mark.parametrize("extra", [{"vllm_gr": {}}, {"vllm_gr_beam_max_width": 8}])  # type: ignore[misc]
 def test_driver_rejects_inline_settings(extra: Any) -> None:
     from vllm_gr.engine.startup import prepare_engine_settings

@@ -153,3 +153,12 @@ def test_native_policy_supports_shorter_reuse_within_model_limit() -> None:
     assert policy.supports_reuse(256, 128, None)
     assert policy.supports_reuse(256, 128, 257)
     assert not policy.supports_reuse(256, 128, 256)
+
+
+def test_native_policy_reserves_table_generation_budget() -> None:
+    policy = AscendUserKVGraphPolicy({16: 512, 382: 512}, frozenset({128}), generation_budget=3)
+    assert policy.supports_reuse(128, 128, 512)
+    assert not policy.supports_reuse(255, 128, 512)
+
+    unconstrained = AscendUserKVGraphPolicy({16: 512, 382: 512}, frozenset({128}))
+    assert unconstrained.supports_reuse(255, 128, 512)

@@ -36,10 +36,13 @@ def _make_directory(
     num_gpu_blocks: int = 8,
     max_model_len: int | None = None,
     graph_policy: UserKVGraphPolicy | None = None,
+    block_size: int = 2,
 ) -> tuple[UserKVCache, SimpleNamespace]:
     empty = KVCacheBlocks(([],))
     manager = SimpleNamespace(
-        block_pool=BlockPool(num_gpu_blocks=num_gpu_blocks, enable_caching=True, hash_block_size=2),
+        block_pool=BlockPool(
+            num_gpu_blocks=num_gpu_blocks, enable_caching=True, hash_block_size=block_size
+        ),
         empty_kv_cache_blocks=empty,
         create_kv_cache_blocks=KVCacheBlocks,
         live_blocks=empty,
@@ -49,7 +52,7 @@ def _make_directory(
     cache = UserKVCache(
         cast(KVCacheManager, manager),
         UserKVConfig(True, "test", max_users, max_blocks, hot_users=hot_users),
-        2,
+        block_size,
         Mock(
             spec=[
                 "validate_decode_width",
@@ -106,9 +109,10 @@ def _stage_history(
     request: EngineCoreRequest,
     ref: UserKVRef,
     blocks: list[KVCacheBlock],
+    width: int = 4,
 ) -> UserKVSessionState:
     manager.live_blocks = KVCacheBlocks((blocks,))
-    state = cache.admit(request, ref.to_wire(), 4)
+    state = cache.admit(request, ref.to_wire(), width)
     assert state is not None
     assert request.prompt_token_ids is not None
     cache.plan_prefill(state, len(request.prompt_token_ids))
@@ -610,6 +614,53 @@ def test_user_kv_auto_retain_skips_history_with_no_supported_suffix() -> None:
     assert ("test", None, "A") in cache._entries
 
 
+def test_user_kv_auto_retain_reserves_table_generation_budget() -> None:
+    from vllm_gr.platforms.npu.gr.user_kv import AscendUserKVGraphPolicy
+
+    policy = AscendUserKVGraphPolicy({16: 512, 382: 512}, frozenset({128}), generation_budget=3)
+    cache, manager = _make_directory(
+        ("B",),
+        max_users=1,
+        max_blocks=1,
+        max_model_len=512,
+        block_size=128,
+        graph_policy=policy,
+    )
+    pool = manager.block_pool
+    populate_request = make_batch_request(prompt_token_ids=[1] * 382).items[0].request
+    digest = history_token_digest([1] * 128)
+    (a_block,) = pool.get_new_blocks(1)
+    a_state = _stage_history(
+        cache,
+        manager,
+        populate_request,
+        UserKVRef("A", "v1", 128, digest, "populate"),
+        [a_block],
+        width=128,
+    )
+    pool.free_blocks((a_block,))
+    assert cache.publish(a_state)
+
+    b_state = cache.admit(
+        make_batch_request(prompt_token_ids=[1] * 382).items[0].request,
+        UserKVRef("B", "v1", 255, history_token_digest([1] * 255), "reuse").to_wire(),
+        128,
+    )
+    cache.plan_prefill(b_state, 382)
+    assert not cache.should_auto_retain(b_state)
+
+    a_hit = cache.admit(
+        make_batch_request(prompt_token_ids=[1] * 144).items[0].request,
+        UserKVRef("A", "v1", 128, digest, "reuse").to_wire(),
+        128,
+    )
+    cache.plan_prefill(a_hit, 144)
+    assert a_hit.source is not None
+    assert a_hit.computed_tokens == 128
+    assert cache.computed_blocks(a_hit)[1] == 128
+    cache.release(a_hit)
+
+
 def test_user_kv_explicit_populate_still_requires_its_suffix_capture() -> None:
     cache, manager = _make_directory(("a",), graph_policy=_BoundsGraphPolicy({3: 3}))
     pool = manager.block_pool
@@ -688,7 +739,7 @@ def test_user_kv_hot_eviction_does_not_rescan_directory_for_each_victim(
     def counted_idle(history: Any) -> bool:
         nonlocal calls
         calls += 1
-        return original_idle(history)
+        return bool(original_idle(history))
 
     monkeypatch.setattr(cache, "_idle", counted_idle)
     for _ in range(64):
@@ -753,6 +804,38 @@ def test_user_kv_apply_residency_policy_skips_unchanged_rebuild(
     assert ("test", None, "b") in cache._entries
 
 
+class _CountedUid(str):
+    comparisons = 0
+
+    def __eq__(self, other: object) -> bool:
+        _CountedUid.comparisons += 1
+        return super().__eq__(other)
+
+    def __hash__(self) -> int:
+        return super().__hash__()
+
+
+def test_user_kv_pending_policy_check_does_not_compare_uids() -> None:
+    users = tuple(_CountedUid(f"user-{index}") for index in range(16))
+    cache, _manager = _make_directory(users, max_users=len(users), max_blocks=1)
+    _CountedUid.comparisons = 0
+    for _ in range(64):
+        assert not cache.has_pending_policy
+        cache.apply_residency_policy()
+    assert _CountedUid.comparisons == 0
+
+    reordered = [_CountedUid(str(uid)) for uid in reversed(users)]
+    _CountedUid.comparisons = 0
+    cache.request_hot_users(reordered)
+    assert _CountedUid.comparisons > 0
+    assert not cache.has_pending_policy
+    _CountedUid.comparisons = 0
+    for _ in range(64):
+        assert not cache.has_pending_policy
+        cache.apply_residency_policy()
+    assert _CountedUid.comparisons == 0
+
+
 def test_user_kv_publish_capacity_eviction_reuses_indexes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -782,7 +865,7 @@ def test_user_kv_publish_capacity_eviction_reuses_indexes(
     def counted_idle(history: Any) -> bool:
         nonlocal calls
         calls += 1
-        return original_idle(history)
+        return bool(original_idle(history))
 
     monkeypatch.setattr(cache, "_idle", counted_idle)
     for uid in new_users:

@@ -88,6 +88,7 @@ class UserKVCache:
         initial_hot_users = None if config.hot_users is None else frozenset(config.hot_users)
         self._applied_hot_users = initial_hot_users
         self._requested_hot_users = initial_hot_users
+        self._has_pending_policy = False
         self.epoch = 0
         self._entries: OrderedDict[_UserKey, _History] = OrderedDict()
         self._cold_keys: OrderedDict[_UserKey, None] = OrderedDict()
@@ -114,7 +115,7 @@ class UserKVCache:
 
     @property
     def has_pending_policy(self) -> bool:
-        return self._requested_hot_users != self._applied_hot_users
+        return self._has_pending_policy
 
     def is_hot_user(self, uid: str) -> bool:
         return self._applied_hot_users is not None and uid in self._applied_hot_users
@@ -153,6 +154,7 @@ class UserKVCache:
         """
         users = normalize_user_kv_hot_users(hot_users)
         self._requested_hot_users = None if users is None else frozenset(users)
+        self._has_pending_policy = self._requested_hot_users != self._applied_hot_users
 
     def request_hot_user_update(self, *, add: object = (), remove: object = ()) -> None:
         """Queue promotions and demotions relative to the requested hot-user set."""
@@ -175,9 +177,10 @@ class UserKVCache:
 
     def apply_residency_policy(self) -> None:
         """Apply a queued priority change at a scheduler-safe point."""
-        if not self.has_pending_policy:
+        if not self._has_pending_policy:
             return
         self._applied_hot_users = self._requested_hot_users
+        self._has_pending_policy = False
         self._cold_keys.clear()
         self._hot_keys.clear()
         for key in self._entries:

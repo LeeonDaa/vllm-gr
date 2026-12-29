@@ -8,9 +8,9 @@ from __future__ import annotations
 import subprocess
 import sys
 from collections.abc import Callable
-from typing import Any, cast
 from dataclasses import FrozenInstanceError, dataclass, field
 from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 

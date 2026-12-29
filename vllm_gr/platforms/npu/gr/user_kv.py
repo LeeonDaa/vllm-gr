@@ -23,6 +23,7 @@ class AscendUserKVGraphPolicy:
 
     # (full, query) -> representative full length for this exact cached prefix.
     repeat_groups: Mapping[tuple[int, int], int] = field(default_factory=dict)
+    generation_budget: int = 1
 
     def supports_repeat_prefill(self, prompt_length: int, query: int, source_length: int) -> bool:
         target = (prompt_length, query)
@@ -52,9 +53,13 @@ class AscendUserKVGraphPolicy:
         for query_tokens, bound in self.prefill_bounds.items():
             if query_tokens <= 0:
                 continue
-            # Beam requests reserve at least one Decode token, so the longest
-            # legal prompt is one token shorter than max_model_len.
-            limit = bound if max_model_len is None else min(bound, max_model_len - 1)
+            # Match graph setup: constrained table requests reserve all three
+            # generated tokens; unconstrained requests need one Decode token.
+            limit = (
+                bound
+                if max_model_len is None
+                else min(bound, max_model_len - self.generation_budget)
+            )
             if limit < history_length:
                 continue
             # Reusing every retained page reaches prompt = query + pages * block.
@@ -79,7 +84,9 @@ def validate_ascend_user_kv_startup(config: VllmConfig) -> None:
         raise ValueError("gr.user_kv requires a single Ascend rank (world_size=1)")
 
 
-def load_ascend_user_kv_graph_policy(executor: Executor) -> AscendUserKVGraphPolicy:
+def load_ascend_user_kv_graph_policy(
+    executor: Executor, *, generation_budget: int = 1
+) -> AscendUserKVGraphPolicy:
     reports = executor.collective_rpc("get_gr_beam_graph_runtime_stats")
     if not isinstance(reports, (list, tuple)) or len(reports) != 1:
         raise ValueError("gr.user_kv requires exactly one Ascend Worker graph report")
@@ -127,4 +134,6 @@ def load_ascend_user_kv_graph_policy(executor: Executor) -> AscendUserKVGraphPol
         for (p, q), anchor in groups.items()
     ):
         raise ValueError(invalid_report)
-    return AscendUserKVGraphPolicy(bounds, widths, repeat_shapes, groups)
+    return AscendUserKVGraphPolicy(
+        bounds, widths, repeat_shapes, groups, generation_budget=generation_budget
+    )
