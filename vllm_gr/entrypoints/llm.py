@@ -236,14 +236,9 @@ class GRLLM(LLM):
         if client is None:
             raise RuntimeError("User KV management requires an initialized engine core")
         call_utility = getattr(client, "call_utility", None)
-        if callable(call_utility):
-            result = call_utility(method, *args)
-        else:
-            core = getattr(client, "engine_core", None)
-            function = getattr(core, method, None)
-            if not callable(function):
-                raise RuntimeError("User KV management requires EngineCore support")
-            result = function(*args)
+        if not callable(call_utility):
+            raise RuntimeError("User KV management requires an EngineCore client with call_utility")
+        result = call_utility(method, *args)
         if isinstance(result, dict) and result.get("ok") is False:
             message = str(result.get("error", "User KV update failed"))
             if result.get("error_type") == "invalid":

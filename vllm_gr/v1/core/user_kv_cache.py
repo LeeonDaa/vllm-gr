@@ -8,6 +8,7 @@ from __future__ import annotations
 from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from threading import Lock
 from typing import TYPE_CHECKING, Any, Protocol
 
 from vllm_gr.user_kv import (
@@ -89,6 +90,7 @@ class UserKVCache:
         self._applied_hot_users = initial_hot_users
         self._requested_hot_users = initial_hot_users
         self._has_pending_policy = False
+        self._policy_lock = Lock()
         self.epoch = 0
         self._entries: OrderedDict[_UserKey, _History] = OrderedDict()
         self._cold_keys: OrderedDict[_UserKey, None] = OrderedDict()
@@ -145,6 +147,11 @@ class UserKVCache:
             raise ValueError(f"{name} must be a list of nonempty user IDs")
         return frozenset(users)
 
+    def _replace_requested_hot_users(self, users: frozenset[str] | None) -> None:
+        """Replace the requested policy; the caller holds ``_policy_lock``."""
+        self._requested_hot_users = users
+        self._has_pending_policy = users != self._applied_hot_users
+
     def request_hot_users(self, hot_users: object) -> None:
         """Queue a hot-user priority change for the next scheduling safe point.
 
@@ -153,8 +160,9 @@ class UserKVCache:
         existing histories; normal capacity and allocator pressure do.
         """
         users = normalize_user_kv_hot_users(hot_users)
-        self._requested_hot_users = None if users is None else frozenset(users)
-        self._has_pending_policy = self._requested_hot_users != self._applied_hot_users
+        requested = None if users is None else frozenset(users)
+        with self._policy_lock:
+            self._replace_requested_hot_users(requested)
 
     def request_hot_user_update(self, *, add: object = (), remove: object = ()) -> None:
         """Queue promotions and demotions relative to the requested hot-user set."""
@@ -164,23 +172,25 @@ class UserKVCache:
             raise ValueError("user IDs cannot be added and removed in the same hot-user update")
         if not added and not removed:
             return
-        current = self._requested_hot_users
-        if current is None:
-            if not added:
-                return
-            target: set[str] = set()
-        else:
-            target = set(current)
-        target.update(added)
-        target.difference_update(removed)
-        self.request_hot_users(tuple(sorted(target)))
+        with self._policy_lock:
+            current = self._requested_hot_users
+            if current is None:
+                if not added:
+                    return
+                target: set[str] = set()
+            else:
+                target = set(current)
+            target.update(added)
+            target.difference_update(removed)
+            self._replace_requested_hot_users(frozenset(target))
 
     def apply_residency_policy(self) -> None:
         """Apply a queued priority change at a scheduler-safe point."""
-        if not self._has_pending_policy:
-            return
-        self._applied_hot_users = self._requested_hot_users
-        self._has_pending_policy = False
+        with self._policy_lock:
+            if not self._has_pending_policy:
+                return
+            self._applied_hot_users = self._requested_hot_users
+            self._has_pending_policy = False
         self._cold_keys.clear()
         self._hot_keys.clear()
         for key in self._entries:

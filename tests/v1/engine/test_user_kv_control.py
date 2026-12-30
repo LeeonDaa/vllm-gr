@@ -8,11 +8,12 @@ from collections import UserList
 from collections.abc import Callable
 from types import MethodType, SimpleNamespace
 from typing import Any, cast
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import pytest
 
 from vllm_gr.entrypoints.llm import GRLLM
+from vllm_gr.v1.engine.core_client import GRInprocClient
 from vllm_gr.v1.engine.hot_update import (
     set_user_kv_hot_users,
     update_user_kv_hot_users,
@@ -128,7 +129,8 @@ def test_grllm_routes_hot_user_updates_through_both_engine_clients() -> None:
     core = Mock()
     core.set_user_kv_hot_users.return_value = {"ok": True}
     core.update_user_kv_hot_users.return_value = {"ok": True}
-    inproc_client = SimpleNamespace(engine_core=core)
+    with patch("vllm_gr.v1.engine.core_client.GREngineCore", return_value=core):
+        inproc_client = GRInprocClient(Mock(), Mock(), False)
     llm = _grllm_with_engine_client(inproc_client)
     GRLLM.set_user_kv_hot_users(cast(Any, llm), None)
     core.set_user_kv_hot_users.assert_called_once_with(None)
@@ -143,6 +145,14 @@ def test_grllm_routes_hot_user_updates_through_both_engine_clients() -> None:
     llm = _grllm_with_engine_client(client)
     with pytest.raises(ValueError, match="gr.user_kv.enabled"):
         GRLLM.set_user_kv_hot_users(cast(Any, llm), ["a"])
+
+
+def test_grllm_requires_client_utility_dispatch() -> None:
+    core = Mock()
+    llm = _grllm_with_engine_client(SimpleNamespace(engine_core=core))
+    with pytest.raises(RuntimeError, match="call_utility"):
+        GRLLM.set_user_kv_hot_users(cast(Any, llm), ["a"])
+    core.set_user_kv_hot_users.assert_not_called()
 
 
 @pytest.mark.parametrize(

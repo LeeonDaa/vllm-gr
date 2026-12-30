@@ -515,6 +515,23 @@ def test_user_kv_hot_user_updates_validate_and_queue_relative_changes() -> None:
     assert disabled.requested_hot_users == frozenset({"a", "b"})
 
 
+def test_user_kv_relative_updates_coalesce_and_keep_disabled_empty_distinct() -> None:
+    cache, _ = _make_directory(None)
+    cache.request_hot_user_update(add=["a"], remove=[])
+    cache.request_hot_user_update(add=["b"], remove=[])
+    assert cache.requested_hot_users == frozenset({"a", "b"})
+    cache.request_hot_user_update(add=[], remove=["a"])
+    cache.request_hot_user_update(add=[], remove=["b"])
+    assert cache.requested_hot_users == frozenset()
+    assert cache.has_pending_policy
+
+    cache.apply_residency_policy()
+    assert cache.hot_users == frozenset()
+    assert cache.requested_hot_users == frozenset()
+    assert cache.hot_user_count == cache.requested_hot_user_count == 0
+    assert not cache.has_pending_policy
+
+
 def test_user_kv_should_auto_retain_only_hot_reuse_misses() -> None:
     cache, manager = _make_directory(("a",))
     pool = manager.block_pool
@@ -834,6 +851,28 @@ def test_user_kv_pending_policy_check_does_not_compare_uids() -> None:
         assert not cache.has_pending_policy
         cache.apply_residency_policy()
     assert _CountedUid.comparisons == 0
+
+
+def test_user_kv_concurrent_relative_updates_are_serialized() -> None:
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    initial = tuple(map(str, range(65_536)))
+    cache, _manager = _make_directory(initial, max_users=len(initial) + 2, max_blocks=1)
+    start = Barrier(2)
+
+    def promote(uid: str) -> None:
+        start.wait()
+        cache.request_hot_user_update(add=[uid], remove=[])
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(promote, ["A", "B"]))
+    cache.apply_residency_policy()
+
+    assert cache.hot_users is not None
+    assert len(cache.hot_users) == len(initial) + 2
+    assert {"A", "B"} <= cache.hot_users
+    assert not cache.has_pending_policy
 
 
 def test_user_kv_publish_capacity_eviction_reuses_indexes(
