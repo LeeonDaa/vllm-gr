@@ -130,6 +130,7 @@ def test_a_healthy_inproc_engine_is_unchanged() -> None:
     assert inproc_engine_failure(client) is None
 
 
+@pytest.mark.l1  # type: ignore[misc]
 def test_hot_user_updates_to_a_dead_inproc_engine_leave_the_policy_unchanged() -> None:
     from vllm_gr.entrypoints.llm import GRLLM
 
